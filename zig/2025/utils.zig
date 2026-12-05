@@ -80,6 +80,35 @@ pub const io = struct {
         }
         return buffer[0..len];
     }
+
+    pub const Lines = struct {
+        alloc: std.mem.Allocator,
+        lines: [][]u8,
+        pub fn read(alloc: std.mem.Allocator, reader: *std.Io.Reader) !Lines {
+            var acc = std.ArrayList([]u8).empty;
+            defer acc.deinit(alloc);
+            errdefer {
+                for (acc.items) |line| {
+                    alloc.free(line);
+                }
+            }
+
+            while (try reader.takeDelimiter('\n')) |line| {
+                try acc.append(alloc, try alloc.dupe(u8, line));
+            }
+
+            return .{
+                .alloc = alloc,
+                .lines = try alloc.dupe([]u8, acc.items),
+            };
+        }
+        pub fn deinit(self: Lines) void {
+            for (self.lines) |line| {
+                self.alloc.free(line);
+            }
+            self.alloc.free(self.lines);
+        }
+    };
 };
 
 pub const iter = struct {
