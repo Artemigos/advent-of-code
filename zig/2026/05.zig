@@ -34,29 +34,51 @@ const Button = union(enum) {
             .bksp => @divTrunc(val, 10),
         };
     }
-};
 
-// TODO: parse input
-// [1->9] [oct] [*9] [3] [0->9] [bksp] [/2] [*8] [7]
-const input = [_]Button{
-    .{ .convertDigit = .{ 1, 9 } },
-    .oct,
-    .{ .mul = 9 },
-    .{ .append = 3 },
-    .{ .convertDigit = .{ 0, 9 } },
-    .bksp,
-    .{ .div = 2 },
-    .{ .mul = 8 },
-    .{ .append = 7 },
+    fn parse(spec: []const u8) !Button {
+        std.debug.assert(spec.len > 2);
+        std.debug.assert(spec[0] == '[');
+        std.debug.assert(spec[spec.len - 1] == ']');
+        const inner = spec[1 .. spec.len - 1];
+        if (std.mem.eql(u8, inner, "oct")) return .oct;
+        if (std.mem.eql(u8, inner, "bksp")) return .bksp;
+        if (inner[0] == '*') {
+            const val = try std.fmt.parseInt(usize, inner[1..], 10);
+            return .{ .mul = val };
+        }
+        if (inner[0] == '/') {
+            const val = try std.fmt.parseInt(usize, inner[1..], 10);
+            return .{ .div = val };
+        }
+        if (std.mem.indexOfScalar(u8, inner, '-')) |arrowStart| {
+            const val1 = try std.fmt.parseInt(usize, inner[0..arrowStart], 10);
+            const val2 = try std.fmt.parseInt(usize, inner[arrowStart + 2 ..], 10);
+            return .{ .convertDigit = .{ val1, val2 } };
+        }
+        const val = try std.fmt.parseInt(usize, inner, 10);
+        return .{ .append = val };
+    }
 };
 
 pub fn main(init: std.process.Init) !void {
     utils.io.setup(init);
-    const result = try processBuf(init.gpa, &input);
+    const file = try utils.io.readFileFromArg();
+    var buf: [512 * 1024]u8 = undefined;
+    var reader = file.reader(init.io, &buf);
+    const result = try processBuf(init.gpa, &reader.interface);
     try utils.io.printStdOutUnsafe("{f}", .{result});
 }
 
-fn processBuf(alloc: std.mem.Allocator, buttons: []const Button) !utils.Result {
+fn processBuf(alloc: std.mem.Allocator, reader: *std.Io.Reader) !utils.Result {
+    var btn = std.ArrayList(Button).empty;
+    defer btn.deinit(alloc);
+    while (try reader.takeDelimiter(' ')) |btnSpec| {
+        const spec = std.mem.trimEnd(u8, btnSpec, &.{'\n'});
+        const button = try Button.parse(spec);
+        try btn.append(alloc, button);
+    }
+    const buttons = btn.items;
+
     // part 1
     var values = std.AutoHashMap(usize, void).init(alloc);
     defer values.deinit();
@@ -102,16 +124,9 @@ fn processBuf(alloc: std.mem.Allocator, buttons: []const Button) !utils.Result {
 }
 
 test "sample" {
-    // [9] [*9] [/2] [1->9] [oct] [bksp]
-    const sample = [_]Button{
-        .{ .append = 9 },
-        .{ .mul = 9 },
-        .{ .div = 2 },
-        .{ .convertDigit = .{ 1, 9 } },
-        .oct,
-        .bksp,
-    };
-    const result = try processBuf(std.testing.allocator, &sample);
+    const sample = "[9] [*9] [/2] [1->9] [oct] [bksp]";
+    var reader: std.Io.Reader = .fixed(sample);
+    const result = try processBuf(std.testing.allocator, &reader);
     try std.testing.expectEqual(4268, result.part1);
     try std.testing.expectEqual(35332647, result.part2);
 }
